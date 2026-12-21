@@ -11,25 +11,54 @@ public class ForbiddenReferencesAnalyser : DiagnosticAnalyzer
     public const string DiagnosticId = "ARCHON003";
     private const string Category = "Architecture";
 
-    private readonly struct ForbiddenRule
+    private readonly struct AssemblyPattern
     {
-        public string Source { get; }
-        public string Target { get; }
-        private readonly Regex? _targetPattern;
+        private const StringComparison NameComparison = StringComparison.OrdinalIgnoreCase;
+        private readonly string _name;
+        private readonly string[]? _segments;
 
-        public ForbiddenRule(string source, string target)
+        public AssemblyPattern(string name)
         {
-            Source = source;
-            Target = target;
-            _targetPattern = target.Contains('*')
-                ? new Regex(@"\A" + Regex.Escape(target).Replace(@"\*", ".*") + @"\z",
-                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
-                : null;
+            _name = name;
+            _segments = name.Contains('*') ? name.Split('*') : null;
         }
 
-        public bool MatchesTarget(string assemblyName) =>
-            _targetPattern?.IsMatch(assemblyName)
-            ?? string.Equals(Target, assemblyName, StringComparison.OrdinalIgnoreCase);
+        public bool Matches(string assemblyName)
+        {
+            if (_segments is null)
+            {
+                return string.Equals(_name, assemblyName, NameComparison);
+            }
+
+            string prefix = _segments[0];
+            string suffix = _segments[_segments.Length - 1];
+            int start = prefix.Length;
+            int end = assemblyName.Length - suffix.Length;
+            if (start > end || !assemblyName.StartsWith(prefix, NameComparison) || !assemblyName.EndsWith(suffix, NameComparison))
+            {
+                return false;
+            }
+
+            // The earliest match leaves the most room for the remaining segments.
+            for (int i = 1; i < _segments.Length - 1; i++)
+            {
+                string segment = _segments[i];
+                if (segment.Length == 0)
+                {
+                    continue;
+                }
+
+                int match = assemblyName.IndexOf(segment, start, end - start, NameComparison);
+                if (match < 0)
+                {
+                    return false;
+                }
+
+                start = match + segment.Length;
+            }
+
+            return true;
+        }
     }
 
     private static readonly LocalizableString Title = "Project contains forbidden assembly reference";
@@ -64,20 +93,9 @@ public class ForbiddenReferencesAnalyser : DiagnosticAnalyzer
     private static void AnalyzeCompilation(CompilationAnalysisContext context)
     {
         ArchonSettings settings = ArchonSettings.Read(context.Options, context.CancellationToken);
-        ForbiddenRule[] allRules = GetForbiddenRules(settings);
-        if (allRules.Length == 0)
-        {
-            return;
-        }
-
         string currentAssembly = context.Compilation.AssemblyName ?? string.Empty;
-
-        // Filter rules that apply to current assembly
-        ForbiddenRule[] applicableRules = allRules
-            .Where(rule => string.Equals(rule.Source, currentAssembly, StringComparison.OrdinalIgnoreCase))
-            .ToArray();
-
-        if (applicableRules.Length == 0)
+        AssemblyPattern[] forbiddenTargets = GetForbiddenTargets(settings, currentAssembly);
+        if (forbiddenTargets.Length == 0)
         {
             return;
         }
@@ -86,7 +104,7 @@ public class ForbiddenReferencesAnalyser : DiagnosticAnalyzer
         foreach (MetadataReference reference in context.Compilation.References)
         {
             string? assemblyName = GetAssemblyName(reference, context.Compilation);
-            if (assemblyName == null || !applicableRules.Any(rule => rule.MatchesTarget(assemblyName)))
+            if (assemblyName == null || !forbiddenTargets.Any(target => target.Matches(assemblyName)))
             {
                 continue;
             }
@@ -104,7 +122,7 @@ public class ForbiddenReferencesAnalyser : DiagnosticAnalyzer
         }
     }
 
-    private static ForbiddenRule[] GetForbiddenRules(ArchonSettings settings)
+    private static AssemblyPattern[] GetForbiddenTargets(ArchonSettings settings, string currentAssembly)
     {
         string configValue = settings.GetValue(SettingsKey) ?? string.Empty;
         if (string.IsNullOrWhiteSpace(configValue))
@@ -112,21 +130,30 @@ public class ForbiddenReferencesAnalyser : DiagnosticAnalyzer
             return [];
         }
 
+        List<AssemblyPattern> targets = [];
+        foreach (string rule in configValue.Split(','))
+        {
+            Match match = DirectionalRulePattern.Match(rule);
+            if (!match.Success)
+            {
+                continue;
+            }
 
-        ForbiddenRule[] rules = configValue.Split(',')
-            .Select(rule => rule.Trim())
-            .Where(trimmed => !string.IsNullOrWhiteSpace(trimmed))
-            .Select(trimmed => DirectionalRulePattern.Match(trimmed))
-            .Where(match => match.Success)
-            .Select(match => new { match, source = NormalizeAssemblyName(match.Groups["source"].Value) })
-            .Select(t => new { t, target = NormalizeAssemblyName(t.match.Groups["target"].Value) })
-            .Where(t => !string.IsNullOrWhiteSpace(t.t.source) && !string.IsNullOrWhiteSpace(t.target))
-            .Select(t => new ForbiddenRule(t.t.source, t.target))
-            .ToArray();
+            string source = NormalizeAssemblyName(match.Groups["source"].Value);
+            string target = NormalizeAssemblyName(match.Groups["target"].Value);
+            if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(target))
+            {
+                continue;
+            }
 
-        return rules;
+            if (new AssemblyPattern(source).Matches(currentAssembly))
+            {
+                targets.Add(new AssemblyPattern(target));
+            }
+        }
+
+        return targets.ToArray();
     }
-
 
     private static string NormalizeAssemblyName(string name)
     {
