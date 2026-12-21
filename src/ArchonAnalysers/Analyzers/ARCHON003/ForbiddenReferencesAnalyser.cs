@@ -13,21 +13,52 @@ public class ForbiddenReferencesAnalyser : DiagnosticAnalyzer
 
     private readonly struct AssemblyPattern
     {
+        private const StringComparison NameComparison = StringComparison.OrdinalIgnoreCase;
         private readonly string _name;
-        private readonly Regex? _pattern;
+        private readonly string[]? _segments;
 
         public AssemblyPattern(string name)
         {
             _name = name;
-            _pattern = name.Contains('*')
-                ? new Regex(@"\A" + Regex.Escape(name).Replace(@"\*", ".*") + @"\z",
-                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
-                : null;
+            _segments = name.Contains('*') ? name.Split('*') : null;
         }
 
-        public bool Matches(string assemblyName) =>
-            _pattern?.IsMatch(assemblyName)
-            ?? string.Equals(_name, assemblyName, StringComparison.OrdinalIgnoreCase);
+        public bool Matches(string assemblyName)
+        {
+            if (_segments is null)
+            {
+                return string.Equals(_name, assemblyName, NameComparison);
+            }
+
+            string prefix = _segments[0];
+            string suffix = _segments[_segments.Length - 1];
+            int start = prefix.Length;
+            int end = assemblyName.Length - suffix.Length;
+            if (start > end || !assemblyName.StartsWith(prefix, NameComparison) || !assemblyName.EndsWith(suffix, NameComparison))
+            {
+                return false;
+            }
+
+            // The earliest match leaves the most room for the remaining segments.
+            for (int i = 1; i < _segments.Length - 1; i++)
+            {
+                string segment = _segments[i];
+                if (segment.Length == 0)
+                {
+                    continue;
+                }
+
+                int match = assemblyName.IndexOf(segment, start, end - start, NameComparison);
+                if (match < 0)
+                {
+                    return false;
+                }
+
+                start = match + segment.Length;
+            }
+
+            return true;
+        }
     }
 
     private static readonly LocalizableString Title = "Project contains forbidden assembly reference";

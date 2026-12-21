@@ -252,6 +252,8 @@ public class ForbiddenReferencesAnalyserTests
     [InlineData("GoSim.*.Features.*", "GoSim.Motors.Core.Features.Winding", true)]
     [InlineData("GoSim.*.Features.*", "GoSim.Motors.Core.Other.Winding", false)]
     [InlineData("GoSim.Motors.Core.Features*", "GoSim.Motors.Core.Features", true)]
+    [InlineData("*InfrastructureΣ", "Infrastructureς", true)]
+    [InlineData("*InfrastructureΣ*", "Infrastructureς", true)]
     public async Task WildcardTarget_MatchesAssemblyName(string target, string assemblyName, bool forbidden)
     {
         CSharpAnalyzerTest<ForbiddenReferencesAnalyser, DefaultVerifier> test = new()
@@ -304,6 +306,12 @@ public class ForbiddenReferencesAnalyserTests
     [InlineData("Features*.Editor", "Features.Editor", true)]
     [InlineData("*.Features.*", "App.Features.Editor", true)]
     [InlineData("*", "App.Features.Editor", true)]
+    [InlineData("FeatureΣ*", "Featureς", true)]
+    [InlineData("Features**Editor", "FeaturesEditor", true)]
+    [InlineData("Features*Editor*Tools", "Features.Editor.Editor.Tools", true)]
+    [InlineData("Features*Editor*Tools", "Features.Tools.Editor", false)]
+    [InlineData("Features*Editor*Editor", "Features.Editor", false)]
+    [InlineData("Features*sEditor", "FeaturesEditor", false)]
     public async Task WildcardSource_MatchesAssemblyName(string source, string assemblyName, bool forbidden)
     {
         CSharpAnalyzerTest<ForbiddenReferencesAnalyser, DefaultVerifier> test = new()
@@ -326,7 +334,7 @@ public class ForbiddenReferencesAnalyserTests
     }
 
     [Fact]
-    public async Task OverlappingSourceAndTargetPatterns_ReportOnlyMatchingReferenceOnce()
+    public async Task OverlappingSourceAndTargetPatterns_ReportEachForbiddenReferenceOnce()
     {
         CSharpAnalyzerTest<ForbiddenReferencesAnalyser, DefaultVerifier> test = new()
         {
@@ -334,14 +342,17 @@ public class ForbiddenReferencesAnalyserTests
             ExpectedDiagnostics =
             {
                 new DiagnosticResult(ForbiddenReferencesAnalyser.DiagnosticId, DiagnosticSeverity.Error)
-                    .WithArguments("TestProject", "Infrastructure.Storage")
+                    .WithArguments("TestProject", "Infrastructure.Storage"),
+                new DiagnosticResult(ForbiddenReferencesAnalyser.DiagnosticId, DiagnosticSeverity.Error)
+                    .WithArguments("TestProject", "Infrastructure.Queue")
             }
         };
 
         test.TestState.AdditionalReferences.Add(CreateMockAssembly("Infrastructure.Storage"));
+        test.TestState.AdditionalReferences.Add(CreateMockAssembly("Infrastructure.Queue"));
         test.TestState.AdditionalReferences.Add(CreateMockAssembly("Contracts"));
         ArchonSettingsTest.Add(test,
-            "archon_003.forbidden_references = Test*->Infrastructure.*, *Project->Infrastructure.Storage, Other*->Contracts");
+            "archon_003.forbidden_references = Test*->Infrastructure.Storage, *Project->Infrastructure.*, Other*->Contracts");
 
         await test.RunAsync(CancellationToken.None);
     }
