@@ -138,14 +138,22 @@ This enforces:
 archon_003.forbidden_references = Source->Target, AnotherSource->AnotherTarget
 ```
 
-Targets support `*`, which matches zero or more characters, including dots. Other characters match literally. For example:
+Both source and target assembly names support `*`, which matches zero or more characters, including dots. Other characters match literally. For example:
 
 ```ini
 archon_003.forbidden_references = GoSim.Motors.Core->GoSim.Motors.Core.Features.*
 ```
 
 This forbids `GoSim.Motors.Core` from referencing `GoSim.Motors.Core.Features.Winding` or `GoSim.Motors.Core.Features.Winding.Contracts`.
-The pattern does not match `GoSim.Motors.Core.Features` itself. Source assembly names remain exact matches.
+The pattern does not match `GoSim.Motors.Core.Features` itself.
+
+To prevent every feature assembly from referencing any infrastructure assembly, use wildcards on both sides:
+
+```ini
+archon_003.forbidden_references = MyApp.Features.*->MyApp.Infrastructure.*
+```
+
+Matching rules are cumulative. If several rules forbid the same reference, ARCHON003 reports it once.
 
 **Notes:**
 - Assembly names are matched without version, culture, or public key token

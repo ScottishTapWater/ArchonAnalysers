@@ -294,6 +294,58 @@ public class ForbiddenReferencesAnalyserTests
         await test.RunAsync(CancellationToken.None);
     }
 
+    [Theory]
+    [InlineData("Features.*", "Features.Editor", true)]
+    [InlineData("features.*.DLL", "Features.Editor.Internal", true)]
+    [InlineData("Features.*", "Features", false)]
+    [InlineData("Features.*", "FeaturesXEditor", false)]
+    [InlineData("Features.*", "Other.Features.Editor", false)]
+    [InlineData("*.Editor", "Features.Editor.Tools", false)]
+    [InlineData("Features*.Editor", "Features.Editor", true)]
+    [InlineData("*.Features.*", "App.Features.Editor", true)]
+    [InlineData("*", "App.Features.Editor", true)]
+    public async Task WildcardSource_MatchesAssemblyName(string source, string assemblyName, bool forbidden)
+    {
+        CSharpAnalyzerTest<ForbiddenReferencesAnalyser, DefaultVerifier> test = new()
+        {
+            TestCode = "public class MyClass;"
+        };
+        test.SolutionTransforms.Add((solution, project) => solution.WithProjectAssemblyName(project, assemblyName));
+
+        if (forbidden)
+        {
+            test.ExpectedDiagnostics.Add(
+                new DiagnosticResult(ForbiddenReferencesAnalyser.DiagnosticId, DiagnosticSeverity.Error)
+                    .WithArguments(assemblyName, "Infrastructure"));
+        }
+
+        test.TestState.AdditionalReferences.Add(CreateMockAssembly("Infrastructure"));
+        ArchonSettingsTest.Add(test, $"archon_003.forbidden_references = {source}->Infrastructure");
+
+        await test.RunAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task OverlappingSourceAndTargetPatterns_ReportOnlyMatchingReferenceOnce()
+    {
+        CSharpAnalyzerTest<ForbiddenReferencesAnalyser, DefaultVerifier> test = new()
+        {
+            TestCode = "public class MyClass;",
+            ExpectedDiagnostics =
+            {
+                new DiagnosticResult(ForbiddenReferencesAnalyser.DiagnosticId, DiagnosticSeverity.Error)
+                    .WithArguments("TestProject", "Infrastructure.Storage")
+            }
+        };
+
+        test.TestState.AdditionalReferences.Add(CreateMockAssembly("Infrastructure.Storage"));
+        test.TestState.AdditionalReferences.Add(CreateMockAssembly("Contracts"));
+        ArchonSettingsTest.Add(test,
+            "archon_003.forbidden_references = Test*->Infrastructure.*, *Project->Infrastructure.Storage, Other*->Contracts");
+
+        await test.RunAsync(CancellationToken.None);
+    }
+
     private static MetadataReference CreateMockAssembly(string name, string code = "")
     {
         // Provide a minimal valid assembly if no code is specified
